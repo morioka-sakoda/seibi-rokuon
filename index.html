@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>整備録音</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<meta name="theme-color" content="#1d2433">
+<script>
+  // ===== 設定（ここだけ書き換えてください。秘密の情報ではありません）=====
+  window.SEIBI_CONFIG = {
+    // Apps Script の「ウェブアプリ」の URL（末尾が /exec）
+    API_URL: 'https://script.google.com/macros/s/ここにデプロイIDを入れる/exec',
+    // Google Cloud で作った OAuth クライアント ID（末尾が .apps.googleusercontent.com）
+    CLIENT_ID: 'ここにクライアントIDを入れる.apps.googleusercontent.com',
+    // 会社のドメイン
+    DOMAIN: 'sakoda-g.co.jp',
+  };
+</script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --ink: #1d2433; --sub: #5d6678; --line: #dfe3ea;
+    --accent: #0b5cad; --accent-soft: #e6f0fb; --rec: #d63a3a; --ok: #1f8a4c; --warn: #b26b00;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
+    font-size: 16px; line-height: 1.5; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 16px 16px calc(120px + env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin: 4px 2px 14px; }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+  header .who { font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+  section { background: var(--card); border-radius: var(--radius); padding: 14px 14px 16px; margin-bottom: 12px;
+    box-shadow: 0 1px 2px rgba(20,30,50,.06); }
+  .step { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .num { width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 14px; font-weight: 700;
+    display: grid; place-items: center; flex: none; }
+  .step h2 { font-size: 16px; margin: 0; }
+  .step .done { margin-left: auto; color: var(--ok); font-size: 13px; font-weight: 600; }
+  select, input[type=text], input[type=search] { width: 100%; font-size: 17px; padding: 12px; border: 1px solid var(--line);
+    border-radius: 10px; background: #fff; color: var(--ink); }
+  .list { display: grid; gap: 8px; margin-top: 10px; max-height: 46vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .car { text-align: left; width: 100%; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; padding: 10px 12px;
+    display: grid; grid-template-columns: 76px 1fr; gap: 2px 12px; cursor: pointer; font: inherit; color: inherit; }
+  .car.sel { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+  .car .no { grid-row: span 3; font-size: 26px; font-weight: 800; letter-spacing: .02em; align-self: center; text-align: center;
+    font-variant-numeric: tabular-nums; }
+  .car .cust { font-weight: 700; }
+  .car .meta, .car .menu { font-size: 13px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; color: var(--warn); border: 1px solid currentColor;
+    border-radius: 6px; padding: 0 5px; margin-right: 6px; }
+  .muted { color: var(--sub); font-size: 14px; }
+  .manual { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  .manual label { font-size: 13px; color: var(--sub); display: block; margin-bottom: 6px; }
+  .plate-input { font-size: 26px !important; font-weight: 800; letter-spacing: .15em; text-align: center; }
+  .recbox { display: grid; justify-items: center; gap: 10px; padding: 6px 0 2px; }
+  .recbtn { width: 112px; height: 112px; border-radius: 50%; border: 6px solid #f3d3d3; background: var(--rec); color: #fff;
+    font-size: 17px; font-weight: 800; cursor: pointer; display: grid; place-items: center; }
+  .recbtn.on { background: #fff; color: var(--rec); border-color: var(--rec); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(214,58,58,.35); } 50% { box-shadow: 0 0 0 14px rgba(214,58,58,0); } }
+  .timer { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 13px; color: var(--sub); text-align: center; }
+  audio { width: 100%; margin-top: 6px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .btn { flex: 1; font: inherit; font-weight: 700; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: #fff; color: var(--ink); cursor: pointer; }
+  .btn.link { border: none; background: none; color: var(--accent); padding: 8px; font-weight: 600; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.96); border-top: 1px solid var(--line);
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .bar .inner { max-width: 560px; margin: 0 auto; }
+  .send { width: 100%; font: inherit; font-size: 18px; font-weight: 800; padding: 15px; border: none; border-radius: 12px;
+    background: var(--accent); color: #fff; cursor: pointer; }
+  .send:disabled { background: #b9c3d1; cursor: default; }
+  .summary { font-size: 13px; color: var(--sub); margin-bottom: 8px; min-height: 20px; }
+  .progress { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 10px; display: none; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .msg { margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 14px; display: none; }
+  .msg.err { display: block; background: #fdecec; color: #8f1d1d; }
+  .msg.info { display: block; background: var(--accent-soft); color: #0a3d73; }
+  .doneview { display: none; text-align: center; padding: 40px 10px; }
+  .doneview .check { width: 72px; height: 72px; border-radius: 50%; background: var(--ok); color: #fff; font-size: 40px;
+    display: grid; place-items: center; margin: 0 auto 14px; }
+  .doneview h2 { margin: 0 0 6px; }
+  .howto { margin: 0 0 12px; padding-left: 1.4em; font-size: 15px; }
+  .howto li { margin-bottom: 6px; }
+  .filemode .send { margin-bottom: 4px; }
+  .filemode .btn.link { width: 100%; font-size: 13px; color: var(--sub); }
+  .login { max-width: 420px; margin: 0 auto; padding: 18vh 24px 40px; text-align: center; }
+  .login .logo { width: 72px; height: 72px; border-radius: 18px; margin: 0 auto 16px; display: block; }
+  .login h1 { font-size: 22px; margin: 0 0 8px; }
+  .login p { color: var(--sub); font-size: 14px; margin: 0 0 24px; }
+  .login #gbtn { display: flex; justify-content: center; min-height: 44px; }
+  .login .msg { text-align: left; }
+  .who a { color: var(--sub); margin-left: 6px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="login" id="login">
+  <img class="logo" src="icon-180.png" alt="">
+  <h1>整備説明 録音</h1>
+  <p>会社のGoogleアカウントでログインしてください</p>
+  <div id="gbtn"></div>
+  <div class="msg" id="loginMsg"></div>
+</div>
+
+<div class="wrap hidden" id="main">
+  <header>
+    <h1>整備説明 録音</h1>
+    <span class="who" id="who"><span id="whoName"></span><a href="#" id="logout">ログアウト</a></span>
+  </header>
+
+  <section>
+    <div class="step"><span class="num">1</span><h2>拠点</h2></div>
+    <select id="store"><option value="">読み込み中…</option></select>
+  </section>
+
+  <section>
+    <div class="step"><span class="num">2</span><h2>車を選ぶ</h2><span class="done hidden" id="carDone">選択済み</span></div>
+    <input type="search" id="filter" placeholder="ナンバー・お名前で絞り込み" autocomplete="off">
+    <div class="list" id="list"><div class="muted">拠点を選ぶと、入庫している車が表示されます</div></div>
+    <div class="manual">
+      <label for="plate">一覧にない車は、ナンバー（4桁）を入力</label>
+      <input type="text" id="plate" class="plate-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="例 7825" autocomplete="off">
+    </div>
+  </section>
+
+  <section>
+    <div class="step"><span class="num">3</span><h2>録音</h2><span class="done hidden" id="recDone">録音済み</span></div>
+    <div class="recbox" id="recbox">
+      <button class="recbtn" id="recbtn" type="button">録音開始</button>
+      <div class="timer" id="timer">0:00</div>
+      <div class="hint" id="rechint">録音中は画面を消さないでください</div>
+    </div>
+    <div class="filemode hidden" id="filemode">
+      <ol class="howto">
+        <li><b>ボイスメモ</b>で録音する</li>
+        <li>録音の「…」→「共有」→「<b>"ファイル"に保存</b>」→「保存」</li>
+        <li>下のボタンを押し、保存した録音を選ぶ</li>
+      </ol>
+      <button class="send" type="button" id="pickBig">録音ファイルを選ぶ</button>
+      <button class="btn link" type="button" id="tryMic">この画面で録音を試す</button>
+    </div>
+    <audio id="player" controls class="hidden"></audio>
+    <div class="row">
+      <button class="btn link" type="button" id="pickBtn">ボイスメモのファイルを選ぶ</button>
+      <button class="btn link hidden" type="button" id="redoBtn">選び直す・録り直す</button>
+    </div>
+    <input type="file" id="file" accept="audio/*,.m4a,.mp3,.wav,.aac" class="hidden">
+  </section>
+
+  <div class="msg" id="msg"></div>
+</div>
+
+<div class="doneview" id="doneview">
+  <div class="check">✓</div>
+  <h2>送信しました</h2>
+  <p class="muted" id="doneText">数分後に要約され、Salesforceに登録されます。</p>
+  <button class="send" type="button" id="againBtn" style="max-width:320px">続けて録音する</button>
+</div>
+
+<div class="bar hidden" id="bar">
+  <div class="inner">
+    <div class="summary" id="summary">車を選んで録音してください</div>
+    <button class="send" id="sendBtn" type="button" disabled>送信</button>
+    <div class="progress" id="progress"><div id="progressFill"></div></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { store: '', cars: [], car: null, blob: null, mime: '', ext: '', chunk: 2 * 1024 * 1024, sending: false };
+  var rec = null, chunks = [], startedAt = 0, tick = null, wakeLock = null, stream = null;
+
+  var CFG = window.SEIBI_CONFIG;
+  function store_(k, v) {
+    try {
+      if (v === undefined) return localStorage.getItem(k);
+      if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v);
+    } catch (e) { return null; }
+  }
+
+  // ---------- ログイン（Google の IDトークン）----------
+  var token = null, started = false;
+  function tokenPayload(t) {
+    try { return JSON.parse(decodeURIComponent(escape(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) { return null; }
+  }
+  function tokenValid(t) { var p = t && tokenPayload(t); return !!(p && p.exp * 1000 > Date.now() + 60000); }
+  function setToken(t) {
+    var p = tokenPayload(t);
+    if (!p || p.hd !== CFG.DOMAIN) {
+      showLogin('会社のアカウント（@' + CFG.DOMAIN + '）でログインしてください'); return;
+    }
+    token = t; store_('seibi_token', t);
+    $('login').classList.add('hidden'); $('main').classList.remove('hidden');
+    if ($('doneview').style.display !== 'block') $('bar').classList.remove('hidden');
+    if (!started) { started = true; startApp(); }
+  }
+  function showLogin(text) {
+    token = null; store_('seibi_token', null);
+    $('main').classList.add('hidden'); $('bar').classList.add('hidden'); $('login').classList.remove('hidden');
+    var m = $('loginMsg'); m.textContent = text || ''; m.className = 'msg' + (text ? ' err' : '');
+    renderGoogleButton();
+  }
+  function renderGoogleButton() {
+    if (!(window.google && google.accounts && google.accounts.id)) { setTimeout(renderGoogleButton, 200); return; }
+    if (!renderGoogleButton.inited) {
+      google.accounts.id.initialize({
+        client_id: CFG.CLIENT_ID, auto_select: true, hd: CFG.DOMAIN,
+        callback: function (r) { setToken(r.credential); },
+      });
+      renderGoogleButton.inited = true;
+    }
+    $('gbtn').innerHTML = '';
+    google.accounts.id.renderButton($('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', locale: 'ja', width: 280 });
+    if (!showLogin.manualOut) { try { google.accounts.id.prompt(); } catch (e) {} } // 前回の人なら自動でログイン
+  }
+  window.addEventListener('load', function () {
+    var saved = store_('seibi_token');
+    if (tokenValid(saved)) setToken(saved); else showLogin('');
+  });
+
+  /** Apps Script の受け口を呼ぶ。ログイン切れなら、ログイン画面に戻す */
+  function api(action, data) {
+    if (!tokenValid(token)) { showLogin('ログインの有効期限が切れました。もう一度ログインしてください'); return Promise.reject(new Error('ログインしてください')); }
+    var body = Object.assign({ action: action, idToken: token }, data || {});
+    return fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (r) { if (!r.ok) throw new Error('通信エラー（' + r.status + '）'); return r.json(); })
+      .then(function (j) {
+        if (j.ok) return j.result;
+        if (j.auth) showLogin(j.error);
+        throw new Error(j.error || 'エラーが発生しました');
+      });
+  }
+  $('logout').addEventListener('click', function (e) {
+    e.preventDefault();
+    try { google.accounts.id.disableAutoSelect(); } catch (err) {}
+    showLogin.manualOut = true; showLogin('');
+  });
+  function msg(text, kind) { var m = $('msg'); m.textContent = text || ''; m.className = 'msg' + (text ? ' ' + (kind || 'err') : ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fmtTime(sec) { sec = Math.floor(sec); return Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2); }
+  function errText(e) { return (e && e.message) ? e.message : String(e); }
+
+  // ---------- 1. 拠点 ----------
+  function startApp() { api('init').then(function (d) {
+    state.chunk = d.chunkBytes || state.chunk;
+    $('whoName').textContent = d.email || '';
+    var sel = $('store');
+    sel.innerHTML = '<option value="">拠点を選んでください</option>' + d.stores.map(function (s) {
+      return '<option>' + esc(s) + '</option>';
+    }).join('');
+    var last = store_('seibi_store');
+    if (last && d.stores.indexOf(last) >= 0) { sel.value = last; loadCars(); }
+  }).catch(function (e) { started = false; msg('読み込みに失敗しました：' + errText(e)); }); }
+
+  $('store').addEventListener('change', function () { store_('seibi_store', this.value); loadCars(); });
+
+  // ---------- 2. 車 ----------
+  function loadCars() {
+    state.store = $('store').value; state.car = null; state.cars = []; state.showOld = false;
+    if (!state.store) { $('list').innerHTML = '<div class="muted">拠点を選ぶと、入庫している車が表示されます</div>'; refresh(); return; }
+    $('list').innerHTML = '<div class="muted">読み込み中…</div>';
+    api('slips', { store: state.store }).then(function (cars) { state.cars = cars; renderCars(); })
+      .catch(function (e) { $('list').innerHTML = ''; msg('入庫車を読み込めません：' + errText(e) + '。ナンバー入力で送れます'); });
+    refresh();
+  }
+
+  function renderCars() {
+    var q = $('filter').value.trim();
+    // 絞り込み中は全日分から探す。そうでなければ今日の入庫だけ（前の日はボタンで表示）
+    var list = state.cars.filter(function (c) {
+      if (q) return (c.plateNo + c.plate + c.customer + c.car).indexOf(q) >= 0;
+      return c.isToday || state.showOld || (state.car && state.car.slipId === c.slipId);
+    });
+    var older = state.cars.filter(function (c) { return !c.isToday; }).length;
+    var more = (!q && !state.showOld && older)
+      ? '<button type="button" class="btn link" id="moreBtn">前の日の入庫も表示（' + older + '台）</button>' : '';
+    if (!state.cars.length) { $('list').innerHTML = '<div class="muted">直近の入庫車がありません。下にナンバーを入力してください</div>'; return; }
+    if (!list.length) {
+      $('list').innerHTML = '<div class="muted">' + (q ? '該当する車がありません' : '今日の入庫車はまだありません') + '</div>' + more; return;
+    }
+    $('list').innerHTML = list.map(function (c, i) {
+      var day = c.isToday ? '' : '<span class="tag">' + Number(c.date.slice(5, 7)) + '/' + Number(c.date.slice(8)) + ' 入庫</span>';
+      var sel = state.car && state.car.slipId === c.slipId ? ' sel' : '';
+      return '<button type="button" class="car' + sel + '" data-id="' + esc(c.slipId) + '">' +
+        '<span class="no">' + esc(c.plateNo || '－') + '</span>' +
+        '<span class="cust">' + esc(c.customer || '（顧客名なし）') + ' 様</span>' +
+        '<span class="meta">' + day + esc(c.car) + '　' + esc(c.plate) + '</span>' +
+        '<span class="menu">' + esc(c.menus.join('・')) + '</span></button>';
+    }).join('') + more;
+  }
+
+  $('filter').addEventListener('input', renderCars);
+  $('list').addEventListener('click', function (ev) {
+    if (ev.target.id === 'moreBtn') { state.showOld = true; renderCars(); return; }
+    var b = ev.target.closest('.car'); if (!b) return;
+    var id = b.getAttribute('data-id');
+    state.car = state.cars.filter(function (c) { return c.slipId === id; })[0] || null;
+    $('plate').value = '';
+    renderCars(); refresh();
+    if (!state.blob) $('recbox').scrollIntoView({ behavior: 'smooth', block: 'center' }); // 次は録音
+  });
+  $('plate').addEventListener('input', function () {
+    this.value = this.value.replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[^0-9]/g, '').slice(0, 4);
+    if (this.value) { state.car = null; renderCars(); }
+    refresh();
+  });
+
+  // ---------- 3. 録音 ----------
+  function pickMime() {
+    var c = [['audio/mp4', '.m4a'], ['audio/webm;codecs=opus', '.webm'], ['audio/webm', '.webm'], ['audio/ogg;codecs=opus', '.ogg']];
+    if (!window.MediaRecorder) return null;
+    for (var i = 0; i < c.length; i++) if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c[i][0])) return c[i];
+    return ['', '.m4a'];
+  }
+
+  // 画面で録音できない端末（iPhone など）は「ボイスメモのファイルを選ぶ」方式で表示する
+  var fileMode = store_('seibi_mic') === 'ng' || !pickMime();
+  function applyMode() {
+    var has = !!state.blob;
+    $('filemode').classList.toggle('hidden', !fileMode || has);
+    $('recbox').classList.toggle('hidden', fileMode || has);
+    $('pickBtn').classList.toggle('hidden', fileMode || has);
+  }
+  applyMode();
+  $('pickBig').addEventListener('click', function () { $('file').click(); });
+  $('tryMic').addEventListener('click', function () { store_('seibi_mic', 'try'); fileMode = false; applyMode(); startRec(); });
+
+  $('recbtn').addEventListener('click', function () { if (rec && rec.state === 'recording') stopRec(); else startRec(); });
+
+  function startRec() {
+    msg('');
+    var mm = pickMime();
+    if (!mm || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      store_('seibi_mic', 'ng'); fileMode = true; applyMode();
+      msg('この端末では画面から録音できません。ボイスメモで録って、下の手順で送ってください', 'info'); return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (s) {
+      stream = s; chunks = [];
+      rec = mm[0] ? new MediaRecorder(s, { mimeType: mm[0] }) : new MediaRecorder(s);
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = function () {
+        var type = (rec.mimeType || mm[0] || 'audio/mp4').split(';')[0];
+        setRecording(new Blob(chunks, { type: type }), type, type.indexOf('webm') >= 0 ? '.webm' : type.indexOf('ogg') >= 0 ? '.ogg' : '.m4a');
+        if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+      };
+      rec.start(1000);
+      startedAt = Date.now();
+      $('recbtn').classList.add('on'); $('recbtn').textContent = '停止';
+      $('rechint').textContent = '録音中… 画面を消さないでください';
+      tick = setInterval(function () { $('timer').textContent = fmtTime((Date.now() - startedAt) / 1000); }, 500);
+      if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; }).catch(function () {});
+      refresh();
+    }).catch(function () {
+      store_('seibi_mic', 'ng'); fileMode = true; applyMode();
+      msg('この端末では画面から録音できません。ボイスメモで録って、下の手順で送ってください', 'info');
+    });
+  }
+
+  function stopRec() {
+    clearInterval(tick);
+    if (rec && rec.state !== 'inactive') rec.stop();
+    if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+    $('recbtn').classList.remove('on'); $('recbtn').textContent = '録音開始';
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && rec && rec.state === 'recording') {
+      setTimeout(function () { if (rec && rec.state === 'recording') msg('画面を離れると録音が止まることがあります。再生して確認してください', 'info'); }, 0);
+    }
+  });
+
+  function setRecording(blob, mime, ext) {
+    state.blob = blob; state.mime = mime; state.ext = ext;
+    var p = $('player'); p.src = URL.createObjectURL(blob); p.classList.remove('hidden');
+    applyMode(); $('redoBtn').classList.remove('hidden');
+    $('rechint').textContent = '録音中は画面を消さないでください';
+    refresh();
+  }
+
+  $('redoBtn').addEventListener('click', function () {
+    if (!confirm('今の録音を取り消して、選び直しますか？')) return;
+    clearRecording();
+  });
+  function clearRecording() {
+    state.blob = null; $('player').classList.add('hidden'); $('player').removeAttribute('src');
+    applyMode(); $('redoBtn').classList.add('hidden'); $('timer').textContent = '0:00';
+    $('file').value = ''; refresh();
+  }
+
+  $('pickBtn').addEventListener('click', function () { $('file').click(); });
+  $('file').addEventListener('change', function () {
+    var f = this.files && this.files[0]; if (!f) return;
+    if (rec && rec.state === 'recording') stopRec();
+    var m = (f.name.toLowerCase().match(/\.[a-z0-9]+$/) || [''])[0];
+    var type = f.type || 'audio/mp4';
+    if (type === 'audio/x-m4a' || type === 'audio/m4a') type = 'audio/mp4';
+    setRecording(f, type, m || (type.indexOf('webm') >= 0 ? '.webm' : '.m4a'));
+  });
+
+  // ---------- 送信 ----------
+  function refresh() {
+    var plate = $('plate').value;
+    var target = state.car ? (state.car.plateNo + '　' + state.car.customer + ' 様') : (plate ? 'ナンバー ' + plate + '（自動で照合）' : '');
+    $('carDone').classList.toggle('hidden', !target);
+    $('recDone').classList.toggle('hidden', !state.blob);
+    var recording = rec && rec.state === 'recording';
+    var ready = state.store && target && state.blob && !recording && !state.sending;
+    $('sendBtn').disabled = !ready;
+    $('summary').textContent = !state.store ? '拠点を選んでください'
+      : !target ? '車を選ぶか、ナンバーを入力してください'
+      : recording ? '録音中…　' + target
+      : !state.blob ? target + '　→ 録音してください'
+      : target + '　' + (state.blob.size / 1048576).toFixed(1) + 'MB';
+  }
+
+  $('sendBtn').addEventListener('click', function () {
+    if (state.sending || !state.blob) return;
+    state.sending = true; msg(''); refresh();
+    $('sendBtn').textContent = '送信中…'; $('progress').style.display = 'block'; setProgress(0);
+    var blob = state.blob;
+    api('start', { info: {
+      store: state.store, plate: state.car ? state.car.plateNo : $('plate').value,
+      slipId: state.car ? state.car.slipId : '', mime: state.mime, ext: state.ext, size: blob.size,
+    } }).then(function (uploadId) { return sendChunks(uploadId, blob, 0); })
+      .then(function () {
+        state.sending = false;
+        var t = state.car ? state.car.customer + ' 様（' + state.car.plateNo + '）の録音を受け付けました。' : 'ナンバー ' + $('plate').value + ' の録音を受け付けました。';
+        $('doneText').textContent = t + '数分後に要約され、Salesforceに登録されます。';
+        $('main').classList.add('hidden'); $('bar').classList.add('hidden'); $('doneview').style.display = 'block';
+        window.scrollTo(0, 0);
+      })
+      .catch(function (e) {
+        state.sending = false; $('sendBtn').textContent = '送信'; $('progress').style.display = 'none';
+        msg('送信できませんでした：' + errText(e) + '　録音は消えていないので、もう一度「送信」を押してください'); refresh();
+      });
+  });
+
+  function sendChunks(uploadId, blob, start) {
+    var end = Math.min(start + state.chunk, blob.size);
+    return toBase64(blob.slice(start, end)).then(function (b64) {
+      return retry(function () { return api('chunk', { uploadId: uploadId, start: start, b64: b64 }); }, 3);
+    }).then(function (r) {
+      setProgress(end / blob.size);
+      if (r.done || end >= blob.size) return r;
+      return sendChunks(uploadId, blob, end);
+    });
+  }
+  function retry(fn, n) { return fn().catch(function (e) { if (n <= 1) throw e; return new Promise(function (ok) { setTimeout(ok, 1500); }).then(function () { return retry(fn, n - 1); }); }); }
+  function toBase64(part) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(String(fr.result).split(',')[1] || ''); };
+      fr.onerror = function () { reject(fr.error); };
+      fr.readAsDataURL(part);
+    });
+  }
+  function setProgress(r) { $('progressFill').style.width = Math.round(r * 100) + '%'; }
+
+  $('againBtn').addEventListener('click', function () {
+    state.car = null; $('plate').value = ''; $('filter').value = ''; clearRecording();
+    $('sendBtn').textContent = '送信'; $('progress').style.display = 'none';
+    $('doneview').style.display = 'none'; $('main').classList.remove('hidden'); $('bar').classList.remove('hidden');
+    loadCars(); window.scrollTo(0, 0);
+  });
+
+  window.addEventListener('beforeunload', function (e) {
+    if ((state.blob && !state.sending && $('doneview').style.display !== 'block') || (rec && rec.state === 'recording')) {
+      e.preventDefault(); e.returnValue = '';
+    }
+  });
+})();
+</script>
+</body>
+</html>

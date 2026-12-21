@@ -96,6 +96,15 @@
   .login #gbtn { display: flex; justify-content: center; min-height: 44px; }
   .login .msg { text-align: left; }
   .who a { color: var(--sub); margin-left: 6px; }
+  .lbl { font-size: 13px; color: var(--sub); display: block; margin-bottom: 6px; }
+  .veh { grid-template-columns: 1fr; }
+  .veh .plate { font-size: 20px; font-weight: 800; letter-spacing: .03em; }
+  .veh .here { color: var(--accent); border-color: currentColor; }
+  .none { text-align: left; width: 100%; border: 1.5px dashed var(--line); border-radius: 12px; background: #fff; padding: 10px 12px;
+    font: inherit; font-size: 14px; color: var(--sub); cursor: pointer; }
+  .none.sel { border-color: var(--accent); color: #0a3d73; background: var(--accent-soft); }
+  .slips { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  .slips summary { font-size: 14px; color: var(--accent); font-weight: 600; cursor: pointer; margin-bottom: 10px; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -121,12 +130,14 @@
 
   <section>
     <div class="step"><span class="num">2</span><h2>車を選ぶ</h2><span class="done hidden" id="carDone">選択済み</span></div>
-    <input type="search" id="filter" placeholder="ナンバー・お名前で絞り込み" autocomplete="off">
-    <div class="list" id="list"><div class="muted">拠点を選ぶと、入庫している車が表示されます</div></div>
-    <div class="manual">
-      <label for="plate">一覧にない車は、ナンバー（4桁）を入力</label>
-      <input type="text" id="plate" class="plate-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="例 7825" autocomplete="off">
-    </div>
+    <label class="lbl" for="plate">ナンバー（4桁）で探す</label>
+    <input type="text" id="plate" class="plate-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="例 7825" autocomplete="off">
+    <div class="list" id="vlist"><div class="muted">ナンバーを入れると、お客様の車の候補が出ます</div></div>
+    <details class="slips" id="slipBox">
+      <summary>伝票作成済みの車から選ぶ（今日の入庫）</summary>
+      <input type="search" id="filter" placeholder="ナンバー・お名前で絞り込み" autocomplete="off">
+      <div class="list" id="list"><div class="muted">拠点を選ぶと、入庫している車が表示されます</div></div>
+    </details>
   </section>
 
   <section>
@@ -174,7 +185,7 @@
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var state = { store: '', cars: [], car: null, blob: null, mime: '', ext: '', chunk: 2 * 1024 * 1024, sending: false };
+  var state = { store: '', cars: [], car: null, vehicles: null, vehicle: null, plateOnly: false, blob: null, mime: '', ext: '', chunk: 2 * 1024 * 1024, sending: false };
   var rec = null, chunks = [], startedAt = 0, tick = null, stream = null;
 
   var CFG = window.SEIBI_CONFIG;
@@ -264,6 +275,7 @@
   // ---------- 2. 車 ----------
   function loadCars() {
     state.store = $('store').value; state.car = null; state.cars = []; state.showOld = false;
+    if ($('plate').value) { state.vehicle = null; state.plateOnly = false; state.vehicles = null; renderVehicles(); searchVehicles(); }
     if (!state.store) { $('list').innerHTML = '<div class="muted">拠点を選ぶと、入庫している車が表示されます</div>'; refresh(); return; }
     $('list').innerHTML = '<div class="muted">読み込み中…</div>';
     api('slips', { store: state.store }).then(function (cars) { state.cars = cars; renderCars(); })
@@ -302,14 +314,67 @@
     var b = ev.target.closest('.car'); if (!b) return;
     var id = b.getAttribute('data-id');
     state.car = state.cars.filter(function (c) { return c.slipId === id; })[0] || null;
-    $('plate').value = '';
-    renderCars(); refresh();
+    $('plate').value = ''; state.vehicle = null; state.vehicles = null; state.plateOnly = false;
+    renderCars(); renderVehicles(); refresh();
     if (!state.blob) $('recbox').scrollIntoView({ behavior: 'smooth', block: 'center' }); // 次は録音
   });
+  // ナンバー4桁 → 車両（検査証）の候補。録音している拠点の車が先、あとは前回入庫日が新しい順
+  var searchSeq = 0, searchTimer = null;
   $('plate').addEventListener('input', function () {
     this.value = this.value.replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[^0-9]/g, '').slice(0, 4);
+    state.vehicle = null; state.plateOnly = false; state.vehicles = null;
     if (this.value) { state.car = null; renderCars(); }
+    clearTimeout(searchTimer);
+    renderVehicles();
+    if (this.value && state.store) searchTimer = setTimeout(searchVehicles, 350);
     refresh();
+  });
+
+  function searchVehicles() {
+    var plate = $('plate').value, seq = ++searchSeq;
+    if (!plate || !state.store) return;
+    $('vlist').innerHTML = '<div class="muted">探しています…</div>';
+    api('vehicles', { plate: plate, store: state.store }).then(function (list) {
+      if (seq !== searchSeq) return; // 入力が変わった後の古い結果は捨てる
+      state.vehicles = list;
+      if (!list.length) state.plateOnly = true; // 候補なし → この番号で送る（売上処理の後に自動照合）
+      renderVehicles(); refresh();
+    }).catch(function (e) {
+      if (seq !== searchSeq) return;
+      state.vehicles = []; state.plateOnly = true; renderVehicles(); refresh();
+      msg('車両を検索できませんでした：' + errText(e) + '。この番号のまま送れます', 'info');
+    });
+  }
+
+  function fmtDay(d) { return d ? Number(d.slice(0, 4)) + '/' + Number(d.slice(5, 7)) + '/' + Number(d.slice(8)) : 'なし'; }
+
+  function renderVehicles() {
+    var plate = $('plate').value, box = $('vlist');
+    if (!plate) { box.innerHTML = '<div class="muted">ナンバーを入れると、お客様の車の候補が出ます</div>'; return; }
+    if (state.vehicles === null) { box.innerHTML = '<div class="muted">探しています…</div>'; return; }
+    if (!state.vehicles.length) {
+      box.innerHTML = '<div class="muted">「' + esc(plate) + '」の車は見つかりませんでした。この番号のまま送ると、売上処理の後に自動で照合します</div>';
+      return;
+    }
+    box.innerHTML = state.vehicles.map(function (v) {
+      var sel = state.vehicle && state.vehicle.vehicleId === v.vehicleId ? ' sel' : '';
+      var here = v.store === state.store ? '<span class="tag here">この拠点</span>' : '';
+      return '<button type="button" class="car veh' + sel + '" data-vid="' + esc(v.vehicleId) + '">' +
+        '<span class="plate">' + esc(v.plate) + '</span>' +
+        '<span class="cust">' + esc(v.customer) + ' 様</span>' +
+        '<span class="meta">' + here + esc(v.car) + '　' + esc(v.store) + '　前回入庫 ' + fmtDay(v.lastDate) + '</span></button>';
+    }).join('') +
+      '<button type="button" class="none' + (state.plateOnly ? ' sel' : '') + '" id="noneBtn">どれでもない（この番号のまま送り、売上処理の後に自動で照合）</button>';
+  }
+
+  $('vlist').addEventListener('click', function (ev) {
+    if (ev.target.id === 'noneBtn') { state.vehicle = null; state.plateOnly = true; renderVehicles(); refresh(); return; }
+    var b = ev.target.closest('.veh'); if (!b) return;
+    var id = b.getAttribute('data-vid');
+    state.vehicle = (state.vehicles || []).filter(function (v) { return v.vehicleId === id; })[0] || null;
+    state.plateOnly = false; state.car = null;
+    renderVehicles(); renderCars(); refresh();
+    if (!state.blob) $('recbox').scrollIntoView({ behavior: 'smooth', block: 'center' }); // 次は録音
   });
 
   // ---------- 3. 録音 ----------
@@ -465,14 +530,16 @@
   // ---------- 送信 ----------
   function refresh() {
     var plate = $('plate').value;
-    var target = state.car ? (state.car.plateNo + '　' + state.car.customer + ' 様') : (plate ? 'ナンバー ' + plate + '（自動で照合）' : '');
+    var target = state.car ? (state.car.plateNo + '　' + state.car.customer + ' 様')
+      : state.vehicle ? (state.vehicle.plate + '　' + state.vehicle.customer + ' 様')
+      : (plate && state.plateOnly) ? 'ナンバー ' + plate + '（自動で照合）' : '';
     $('carDone').classList.toggle('hidden', !target);
     $('recDone').classList.toggle('hidden', !state.blob);
     var recording = rec && rec.state === 'recording';
     var ready = state.store && target && state.blob && !recording && !state.sending;
     $('sendBtn').disabled = !ready;
     $('summary').textContent = !state.store ? '拠点を選んでください'
-      : !target ? '車を選ぶか、ナンバーを入力してください'
+      : !target ? (plate ? '候補から車を選ぶか、「どれでもない」を押してください' : '車を選ぶか、ナンバーを入力してください')
       : recording ? '録音中…　' + target
       : !state.blob ? target + '　→ 録音してください'
       : target + '　' + (state.blob.size / 1048576).toFixed(1) + 'MB';
@@ -485,12 +552,16 @@
     var blob = state.blob;
     api('start', { info: {
       store: state.store, plate: state.car ? state.car.plateNo : $('plate').value,
-      slipId: state.car ? state.car.slipId : '', mime: state.mime, ext: state.ext, size: blob.size,
+      slipId: state.car ? state.car.slipId : '', vehicleId: state.vehicle ? state.vehicle.vehicleId : '',
+      mime: state.mime, ext: state.ext, size: blob.size,
     } }).then(function (uploadId) { return sendChunks(uploadId, blob, 0); })
       .then(function () {
         state.sending = false;
-        var t = state.car ? state.car.customer + ' 様（' + state.car.plateNo + '）の録音を受け付けました。' : 'ナンバー ' + $('plate').value + ' の録音を受け付けました。';
-        $('doneText').textContent = t + '数分後に要約され、Salesforceに登録されます。';
+        var t = state.car ? state.car.customer + ' 様（' + state.car.plateNo + '）の録音を受け付けました。'
+          : state.vehicle ? state.vehicle.customer + ' 様（' + state.vehicle.plate + '）の録音を受け付けました。'
+          : null;
+        $('doneText').textContent = t ? t + '数分後に要約され、Salesforceに登録されます。'
+          : 'ナンバー ' + $('plate').value + ' の録音を受け付けました。売上処理が済むと自動で照合し、Salesforceに登録されます。';
         $('main').classList.add('hidden'); $('bar').classList.add('hidden'); $('doneview').style.display = 'block';
         window.scrollTo(0, 0);
       })
@@ -522,7 +593,8 @@
   function setProgress(r) { $('progressFill').style.width = Math.round(r * 100) + '%'; }
 
   $('againBtn').addEventListener('click', function () {
-    state.car = null; $('plate').value = ''; $('filter').value = ''; clearRecording();
+    state.car = null; state.vehicle = null; state.vehicles = null; state.plateOnly = false;
+    $('plate').value = ''; $('filter').value = ''; renderVehicles(); clearRecording();
     $('sendBtn').textContent = '送信'; $('progress').style.display = 'none';
     $('doneview').style.display = 'none'; $('main').classList.remove('hidden'); $('bar').classList.remove('hidden');
     loadCars(); window.scrollTo(0, 0);

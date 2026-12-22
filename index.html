@@ -166,7 +166,7 @@
   </section>
 
   <div class="msg" id="msg"></div>
-  <p class="muted" style="text-align:center;font-size:11px;margin-top:18px">版 12/22</p>
+  <p class="muted" style="text-align:center;font-size:11px;margin-top:18px">版 12/22-2</p>
 </div>
 
 <div class="doneview" id="doneview">
@@ -486,7 +486,10 @@
     }
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (s) {
       stream = s; chunks = [];
-      rec = mm[0] ? new MediaRecorder(s, { mimeType: mm[0] }) : new MediaRecorder(s);
+      // 会話の録音なので音質は 48kbps で十分（ファイルが小さくなり、送信も処理も速くなる）
+      var opts = { audioBitsPerSecond: 48000 };
+      if (mm[0]) opts.mimeType = mm[0];
+      try { rec = new MediaRecorder(s, opts); } catch (e) { rec = mm[0] ? new MediaRecorder(s, { mimeType: mm[0] }) : new MediaRecorder(s); }
       rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
       rec.onstop = function () {
         var type = (rec.mimeType || mm[0] || 'audio/mp4').split(';')[0];

@@ -13,13 +13,8 @@
   window.SEIBI_CONFIG = {
     // Apps Script の「ウェブアプリ」の URL（末尾が /exec）
     API_URL: 'https://script.google.com/macros/s/AKfycbyZwu5FIDdafhtFpdKZ5L9l64hm8OlHS3FbG8B-mThVsMDYzj8iL2wmci1fQMqEnjze/exec',
-    // Google Cloud で作った OAuth クライアント ID（末尾が .apps.googleusercontent.com）
-    CLIENT_ID: '536573657944-disb0sk23o3ctgsq9tl2bmbho1178i9m.apps.googleusercontent.com',
-    // 会社のドメイン
-    DOMAIN: 'sakoda-g.co.jp',
   };
 </script>
-<script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
   :root {
     --bg: #f4f5f7; --card: #fff; --ink: #1d2433; --sub: #5d6678; --line: #dfe3ea;
@@ -112,8 +107,8 @@
 <div class="login" id="login">
   <img class="logo" src="icon-180.png" alt="">
   <h1>整備説明 録音</h1>
-  <p>会社のGoogleアカウントでログインしてください</p>
-  <div id="gbtn"></div>
+  <p>Salesforceのアカウントでログインしてください</p>
+  <button type="button" class="send" id="sfLogin" style="max-width:300px">Salesforceでログイン</button>
   <div class="msg" id="loginMsg"></div>
 </div>
 
@@ -166,7 +161,7 @@
   </section>
 
   <div class="msg" id="msg"></div>
-  <p class="muted" style="text-align:center;font-size:11px;margin-top:18px">版 12/22-2</p>
+  <p class="muted" style="text-align:center;font-size:11px;margin-top:18px">版 12/23</p>
 </div>
 
 <div class="doneview" id="doneview">
@@ -198,62 +193,86 @@
     } catch (e) { return null; }
   }
 
-  // ---------- ログイン（Google の IDトークン）----------
-  var token = null, started = false;
-  function tokenPayload(t) {
-    try { return JSON.parse(decodeURIComponent(escape(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) { return null; }
+  // ---------- ログイン（Salesforce。認可コード＋PKCE、交換と本人確認は Apps Script 側）----------
+  var session = null, started = false;
+  function b64url(bytes) {
+    var s = ''; bytes = new Uint8Array(bytes);
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
-  function tokenValid(t) { var p = t && tokenPayload(t); return !!(p && p.exp * 1000 > Date.now() + 60000); }
-  function setToken(t) {
-    var p = tokenPayload(t);
-    if (!p || p.hd !== CFG.DOMAIN) {
-      showLogin('会社のアカウント（@' + CFG.DOMAIN + '）でログインしてください'); return;
-    }
-    token = t; store_('seibi_token', t);
+  function randomStr(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return b64url(a); }
+  function sessionPayload(t) {
+    try {
+      var b = String(t).split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+      return JSON.parse(decodeURIComponent(escape(atob(b + '==='.slice((b.length + 3) % 4)))));
+    } catch (e) { return null; }
+  }
+  function sessionValid(t) { var p = t && sessionPayload(t); return !!(p && p.exp * 1000 > Date.now() + 60000); }
+
+  function setSession(t) {
+    session = t; store_('seibi_session', t);
     $('login').classList.add('hidden'); $('main').classList.remove('hidden');
     if ($('doneview').style.display !== 'block') $('bar').classList.remove('hidden');
     if (!started) { started = true; startApp(); }
   }
   function showLogin(text) {
-    token = null; store_('seibi_token', null);
+    session = null; store_('seibi_session', null);
     $('main').classList.add('hidden'); $('bar').classList.add('hidden'); $('login').classList.remove('hidden');
     var m = $('loginMsg'); m.textContent = text || ''; m.className = 'msg' + (text ? ' err' : '');
-    renderGoogleButton();
+    $('sfLogin').disabled = false; $('sfLogin').textContent = 'Salesforceでログイン';
   }
-  function renderGoogleButton() {
-    if (!(window.google && google.accounts && google.accounts.id)) { setTimeout(renderGoogleButton, 200); return; }
-    if (!renderGoogleButton.inited) {
-      google.accounts.id.initialize({
-        client_id: CFG.CLIENT_ID, auto_select: true, hd: CFG.DOMAIN,
-        callback: function (r) { setToken(r.credential); },
+
+  /** ログイン前の呼び出し（セッションなし） */
+  function post(body) {
+    return fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (r) { if (!r.ok) throw new Error('通信エラー（' + r.status + '）'); return r.json(); })
+      .then(function (j) { if (j.ok) return j.result; throw Object.assign(new Error(j.error || 'エラーが発生しました'), { auth: j.auth }); });
+  }
+
+  // Salesforce のログイン画面へ移動する
+  $('sfLogin').addEventListener('click', function () {
+    var btn = this; btn.disabled = true; btn.textContent = 'Salesforceへ移動しています…';
+    post({ action: 'loginStart' }).then(function (r) {
+      var verifier = randomStr(48), state = randomStr(16);
+      return crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)).then(function (h) {
+        store_('seibi_pkce', JSON.stringify({ verifier: verifier, state: state, redirectUri: r.redirectUri }));
+        location.href = r.authorizeUrl + '&redirect_uri=' + encodeURIComponent(r.redirectUri) +
+          '&code_challenge=' + b64url(h) + '&code_challenge_method=S256&state=' + state;
       });
-      renderGoogleButton.inited = true;
-    }
-    $('gbtn').innerHTML = '';
-    google.accounts.id.renderButton($('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', locale: 'ja', width: 280 });
-    if (!showLogin.manualOut) { try { google.accounts.id.prompt(); } catch (e) {} } // 前回の人なら自動でログイン
+    }).catch(function (e) { showLogin('ログインを始められませんでした：' + errText(e)); });
+  });
+
+  // Salesforce から戻ってきたとき（URL に code が付いている）
+  function finishLogin(params) {
+    var saved = {}; try { saved = JSON.parse(store_('seibi_pkce') || '{}'); } catch (e) {}
+    store_('seibi_pkce', null);
+    history.replaceState(null, '', location.pathname); // URL から code を消す
+    if (params.get('error')) { showLogin('ログインできませんでした（' + (params.get('error_description') || params.get('error')) + '）'); return; }
+    if (!saved.verifier || saved.state !== params.get('state')) { showLogin('ログインをやり直してください'); return; }
+    $('login').classList.remove('hidden'); $('loginMsg').className = 'msg info'; $('loginMsg').textContent = 'ログインしています…';
+    post({ action: 'login', code: params.get('code'), verifier: saved.verifier, redirectUri: saved.redirectUri })
+      .then(function (r) { setSession(r.session); })
+      .catch(function (e) { showLogin(errText(e)); });
   }
+
   window.addEventListener('load', function () {
-    var saved = store_('seibi_token');
-    if (tokenValid(saved)) setToken(saved); else showLogin('');
+    var params = new URLSearchParams(location.search);
+    if (params.get('code') || params.get('error')) { finishLogin(params); return; }
+    var saved = store_('seibi_session');
+    if (sessionValid(saved)) setSession(saved); else showLogin('');
   });
 
   /** Apps Script の受け口を呼ぶ。ログイン切れなら、ログイン画面に戻す */
   function api(action, data) {
-    if (!tokenValid(token)) { showLogin('ログインの有効期限が切れました。もう一度ログインしてください'); return Promise.reject(new Error('ログインしてください')); }
-    var body = Object.assign({ action: action, idToken: token }, data || {});
-    return fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
-      .then(function (r) { if (!r.ok) throw new Error('通信エラー（' + r.status + '）'); return r.json(); })
-      .then(function (j) {
-        if (j.ok) return j.result;
-        if (j.auth) showLogin(j.error);
-        throw new Error(j.error || 'エラーが発生しました');
-      });
+    if (!sessionValid(session)) { showLogin('ログインの有効期限が切れました。もう一度ログインしてください'); return Promise.reject(new Error('ログインしてください')); }
+    return post(Object.assign({ action: action, session: session }, data || {})).catch(function (e) {
+      if (e.auth) showLogin(e.message);
+      throw e;
+    });
   }
   $('logout').addEventListener('click', function (e) {
     e.preventDefault();
-    try { google.accounts.id.disableAutoSelect(); } catch (err) {}
-    showLogin.manualOut = true; showLogin('');
+    showLogin('');
   });
   function msg(text, kind) { var m = $('msg'); m.textContent = text || ''; m.className = 'msg' + (text ? ' ' + (kind || 'err') : ''); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -263,7 +282,7 @@
   // ---------- 1. 拠点 ----------
   function startApp() { api('init').then(function (d) {
     state.chunk = d.chunkBytes || state.chunk;
-    $('whoName').textContent = d.email || '';
+    $('whoName').textContent = d.name || d.email || '';
     var sel = $('store');
     sel.innerHTML = '<option value="">拠点を選んでください</option>' + d.stores.map(function (s) {
       return '<option>' + esc(s) + '</option>';

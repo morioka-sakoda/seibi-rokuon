@@ -100,6 +100,18 @@
   .none.sel { border-color: var(--accent); color: #0a3d73; background: var(--accent-soft); }
   .slips { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
   .slips summary { font-size: 14px; color: var(--accent); font-weight: 600; cursor: pointer; margin-bottom: 10px; }
+  .modes { display: flex; gap: 6px; background: #e6e9ef; padding: 4px; border-radius: 12px; margin: 0 0 12px; }
+  .mode { flex: 1; border: none; background: none; font: inherit; font-weight: 700; padding: 10px; border-radius: 9px; color: var(--sub); cursor: pointer; }
+  .mode.on { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(20,30,50,.12); }
+  .cust-card { border: 1.5px solid var(--line); border-radius: 12px; background: #fff; padding: 10px 12px; }
+  .cust-card .cname { font-weight: 800; font-size: 17px; }
+  .cust-card .cphone { font-size: 13px; color: var(--sub); margin-left: 6px; font-weight: 400; }
+  .pick { display: block; width: 100%; text-align: left; margin-top: 8px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff;
+    padding: 9px 11px; font: inherit; font-size: 14px; color: var(--ink); cursor: pointer; }
+  .pick .stage { color: var(--accent); font-weight: 700; margin-right: 6px; }
+  .pick .sub { display: block; font-size: 12px; color: var(--sub); }
+  .pick.noopp { border-style: dashed; color: var(--sub); }
+  .pick.sel { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -114,9 +126,14 @@
 
 <div class="wrap hidden" id="main">
   <header>
-    <h1>整備説明 録音</h1>
+    <h1 id="appTitle">整備説明 録音</h1>
     <span class="who" id="who"><span id="whoName"></span><a href="#" id="logout">ログアウト</a></span>
   </header>
+
+  <div class="modes" id="modes">
+    <button type="button" class="mode" data-mode="seibi">整備</button>
+    <button type="button" class="mode" data-mode="sales">営業（車両販売）</button>
+  </div>
 
   <section>
     <div class="step"><span class="num">1</span><h2>拠点</h2></div>
@@ -124,7 +141,8 @@
   </section>
 
   <section>
-    <div class="step"><span class="num">2</span><h2>車を選ぶ</h2><span class="done hidden" id="carDone">選択済み</span></div>
+    <div class="step"><span class="num">2</span><h2 id="step2Title">車を選ぶ</h2><span class="done hidden" id="carDone">選択済み</span></div>
+    <div id="seibiPick">
     <label class="lbl" for="plate">ナンバー（4桁）で探す</label>
     <input type="text" id="plate" class="plate-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="例 7825" autocomplete="off">
     <input type="search" id="vfilter" class="hidden" placeholder="ひらがな・お名前で絞り込み（例：む、田中）" autocomplete="off" style="margin-top:10px">
@@ -134,6 +152,13 @@
       <input type="search" id="filter" placeholder="ナンバー・お名前で絞り込み" autocomplete="off">
       <div class="list" id="list"><div class="muted">拠点を選ぶと、入庫している車が表示されます</div></div>
     </details>
+    </div>
+    <div id="salesPick" class="hidden">
+      <label class="lbl" for="cq">お名前 または 電話番号で探す</label>
+      <input type="search" id="cq" placeholder="例：浅枝 ／ 07035464807" autocomplete="off">
+      <div class="list" id="clist"><div class="muted">お名前（姓だけでも可）か電話番号を入れると、お客様と進行中の商談が出ます</div></div>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">受付フォームを入力したお客様が出ます（顧客登録の前なら「受付済み」と表示）。見積の前で商談がまだないときは「お客様に付ける」を選んでください。あとで商談ができたら、自動でその商談に付け替えます。</p>
+    </div>
   </section>
 
   <section>
@@ -161,7 +186,7 @@
   </section>
 
   <div class="msg" id="msg"></div>
-  <p class="muted" style="text-align:center;font-size:11px;margin-top:18px">版 12/23</p>
+  <p class="muted" style="text-align:center;font-size:11px;margin-top:18px">版 12/24-2</p>
 </div>
 
 <div class="doneview" id="doneview">
@@ -182,7 +207,7 @@
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var state = { store: '', cars: [], car: null, vehicles: null, vehicle: null, plateOnly: false, blob: null, mime: '', ext: '', chunk: 2 * 1024 * 1024, sending: false };
+  var state = { mode: 'seibi', customers: null, salesTarget: null, store: '', cars: [], car: null, vehicles: null, vehicle: null, plateOnly: false, blob: null, mime: '', ext: '', chunk: 2 * 1024 * 1024, sending: false };
   var rec = null, chunks = [], startedAt = 0, tick = null, stream = null;
 
   var CFG = window.SEIBI_CONFIG;
@@ -280,7 +305,7 @@
   function errText(e) { return (e && e.message) ? e.message : String(e); }
 
   // ---------- 1. 拠点 ----------
-  function startApp() { api('init').then(function (d) {
+  function startApp() { setMode(store_('seibi_mode') || 'seibi'); api('init').then(function (d) {
     state.chunk = d.chunkBytes || state.chunk;
     $('whoName').textContent = d.name || d.email || '';
     var sel = $('store');
@@ -417,6 +442,88 @@
     state.plateOnly = false; state.car = null;
     renderVehicles(); renderCars(); refresh();
     if (!state.blob) $('recbox').scrollIntoView({ behavior: 'smooth', block: 'center' }); // 次は録音
+  });
+
+  // ---------- 整備 / 営業 の切り替え ----------
+  function setMode(m) {
+    state.mode = m === 'sales' ? 'sales' : 'seibi';
+    store_('seibi_mode', state.mode);
+    Array.prototype.forEach.call(document.querySelectorAll('.mode'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-mode') === state.mode);
+    });
+    var sales = state.mode === 'sales';
+    $('seibiPick').classList.toggle('hidden', sales);
+    $('salesPick').classList.toggle('hidden', !sales);
+    $('step2Title').textContent = sales ? 'お客様を選ぶ' : '車を選ぶ';
+    $('appTitle').textContent = sales ? '対面商談 録音' : '整備説明 録音';
+    refresh();
+  }
+  $('modes').addEventListener('click', function (ev) {
+    var b = ev.target.closest('.mode'); if (!b) return;
+    if (state.sending) return;
+    setMode(b.getAttribute('data-mode'));
+  });
+
+  // ---------- 営業：お客様を探して、商談（なければお客様）を選ぶ ----------
+  var cSeq = 0, cTimer = null;
+  $('cq').addEventListener('input', function () {
+    state.customers = null; clearTimeout(cTimer);
+    state.salesTarget = null;
+    var q = this.value.trim();
+    if (!q) { renderCustomers(); refresh(); return; }
+    $('clist').innerHTML = '<div class="muted">探しています…</div>';
+    cTimer = setTimeout(searchCustomers, 450); refresh();
+  });
+  function searchCustomers() {
+    var q = $('cq').value.trim(), seq = ++cSeq;
+    if (!q) return;
+    api('customers', { q: q }).then(function (list) {
+      if (seq !== cSeq) return;
+      state.customers = list; renderCustomers(); refresh();
+    }).catch(function (e) {
+      if (seq !== cSeq) return;
+      state.customers = []; renderCustomers();
+      msg('お客様を検索できませんでした：' + errText(e), 'info');
+    });
+  }
+  function fmtUpd(d) { return d ? Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) + '更新' : ''; }
+  function renderCustomers() {
+    var box = $('clist'), q = $('cq').value.trim();
+    if (!q) { box.innerHTML = '<div class="muted">お名前（姓だけでも可）か電話番号を入れると、お客様と進行中の商談が出ます</div>'; return; }
+    if (state.customers === null) { box.innerHTML = '<div class="muted">探しています…</div>'; return; }
+    if (!state.customers.length) {
+      box.innerHTML = '<div class="muted">見つかりませんでした。お名前の漢字、電話番号（全桁）を確かめてください。受付フォームが済んでいないお客様は出ません。入力してから数分たってもう一度探してください</div>';
+      return;
+    }
+    var t = state.salesTarget;
+    box.innerHTML = state.customers.map(function (c) {
+      if (c.lead) {
+        var selL = t && t.type === 'lead' && t.id === c.leadId ? ' sel' : '';
+        return '<div class="cust-card"><div class="cname">' + esc(c.name) + ' 様<span class="cphone">' + esc(c.phone) + '</span></div>' +
+          '<div class="muted" style="font-size:12px;margin-top:2px">受付済み（顧客登録待ち）</div>' +
+          '<button type="button" class="pick noopp' + selL + '" data-type="lead" data-id="' + esc(c.leadId) + '">この新規客に付ける（顧客になったら自動で付け替え）</button></div>';
+      }
+      var opps = c.opps.map(function (o) {
+        var sel = t && t.type === 'opp' && t.id === o.oppId ? ' sel' : '';
+        return '<button type="button" class="pick' + sel + '" data-type="opp" data-id="' + esc(o.oppId) + '" data-acc="' + esc(c.accountId) + '">' +
+          '<span class="stage">' + esc(o.stage) + '</span>' + esc(o.name) + '<span class="sub">商談に付ける　' + fmtUpd(o.updated) + '</span></button>';
+      }).join('');
+      var selA = t && t.type === 'account' && t.id === c.accountId ? ' sel' : '';
+      return '<div class="cust-card"><div class="cname">' + esc(c.name) + ' 様<span class="cphone">' + esc(c.phone) + '</span></div>' + opps +
+        '<button type="button" class="pick noopp' + selA + '" data-type="account" data-id="' + esc(c.accountId) + '">' +
+        (c.opps.length ? 'この商談ではない（お客様に付ける）' : '進行中の商談なし（お客様に付ける）') + '</button></div>';
+    }).join('');
+  }
+  $('clist').addEventListener('click', function (ev) {
+    var b = ev.target.closest('.pick'); if (!b) return;
+    var type = b.getAttribute('data-type'), id = b.getAttribute('data-id');
+    var key = type === 'opp' ? b.getAttribute('data-acc') : id;
+    var c = (state.customers || []).filter(function (x) { return (x.lead ? x.leadId : x.accountId) === key; })[0] || {};
+    var o = type === 'opp' ? (c.opps || []).filter(function (x) { return x.oppId === id; })[0] : null;
+    state.salesTarget = { type: type, id: id, customer: c.name || '', label: o ? o.name : '',
+      seen: (c.opps || []).map(function (x) { return x.oppId; }) };
+    renderCustomers(); refresh();
+    if (!state.blob) $('recbox').scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
   // ---------- 3. 録音 ----------
@@ -575,7 +682,11 @@
   // ---------- 送信 ----------
   function refresh() {
     var plate = $('plate').value;
-    var target = state.car ? (state.car.plateNo + '　' + state.car.customer + ' 様')
+    var st = state.salesTarget;
+    var target = state.mode === 'sales'
+      ? (!st ? '' : st.type === 'opp' ? st.customer + ' 様　商談：' + st.label
+        : st.type === 'lead' ? st.customer + ' 様（新規客に付ける）' : st.customer + ' 様（お客様に付ける）')
+      : state.car ? (state.car.plateNo + '　' + state.car.customer + ' 様')
       : state.vehicle ? (state.vehicle.plate + '　' + state.vehicle.customer + ' 様')
       : (plate && state.plateOnly) ? 'ナンバー ' + plate + '（自動で照合）' : '';
     $('carDone').classList.toggle('hidden', !target);
@@ -584,7 +695,8 @@
     var ready = state.store && target && state.blob && !recording && !state.sending;
     $('sendBtn').disabled = !ready;
     $('summary').textContent = !state.store ? '拠点を選んでください'
-      : !target ? (plate ? '候補から車を選ぶか、「どれでもない」を押してください' : '車を選ぶか、ナンバーを入力してください')
+      : !target ? (state.mode === 'sales' ? 'お客様を検索して、商談か「お客様に付ける」を選んでください'
+        : plate ? '候補から車を選ぶか、「どれでもない」を押してください' : '車を選ぶか、ナンバーを入力してください')
       : recording ? '録音中…　' + target
       : !state.blob ? target + '　→ 録音してください'
       : target + '　' + (state.blob.size / 1048576).toFixed(1) + 'MB';
@@ -595,14 +707,21 @@
     state.sending = true; msg(''); refresh();
     $('sendBtn').textContent = '送信中…'; $('progress').style.display = 'block'; setProgress(0);
     var blob = state.blob;
-    api('start', { info: {
+    var st = state.salesTarget, sales = state.mode === 'sales';
+    api('start', { info: sales ? {
+      store: state.store, mode: 'sales',
+      oppId: st && st.type === 'opp' ? st.id : '', accountId: st && st.type === 'account' ? st.id : '', leadId: st && st.type === 'lead' ? st.id : '',
+      customerName: st ? st.customer : '', seenOpps: st && st.type === 'account' ? st.seen : [],
+      mime: state.mime, ext: state.ext, size: blob.size,
+    } : {
       store: state.store, plate: state.car ? state.car.plateNo : $('plate').value,
       slipId: state.car ? state.car.slipId : '', vehicleId: state.vehicle ? state.vehicle.vehicleId : '',
       mime: state.mime, ext: state.ext, size: blob.size,
     } }).then(function (uploadId) { return sendChunks(uploadId, blob, 0); })
       .then(function () {
         state.sending = false;
-        var t = state.car ? state.car.customer + ' 様（' + state.car.plateNo + '）の録音を受け付けました。'
+        var t = sales && st ? st.customer + ' 様の商談の録音を受け付けました。'
+          : state.car ? state.car.customer + ' 様（' + state.car.plateNo + '）の録音を受け付けました。'
           : state.vehicle ? state.vehicle.customer + ' 様（' + state.vehicle.plate + '）の録音を受け付けました。'
           : null;
         $('doneText').textContent = t ? t + '数分後に要約され、Salesforceに登録されます。'
@@ -639,6 +758,7 @@
 
   $('againBtn').addEventListener('click', function () {
     state.car = null; state.vehicle = null; state.vehicles = null; state.plateOnly = false; state.showOther = false;
+    state.salesTarget = null; state.customers = null; $('cq').value = ''; renderCustomers();
     $('plate').value = ''; $('filter').value = ''; $('vfilter').value = ''; renderVehicles(); clearRecording();
     $('sendBtn').textContent = '送信'; $('progress').style.display = 'none';
     $('doneview').style.display = 'none'; $('main').classList.remove('hidden'); $('bar').classList.remove('hidden');

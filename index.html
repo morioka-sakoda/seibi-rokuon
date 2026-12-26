@@ -158,7 +158,7 @@
     </div>
     <input type="file" id="camInput" accept="image/*" capture="environment" class="hidden">
     <div class="plate-read hidden" id="plateRead"></div>
-    <input type="search" id="vfilter" class="hidden" placeholder="ひらがな・お名前で絞り込み（例：む、田中）" autocomplete="off" style="margin-top:10px">
+    <input type="search" id="vfilter" class="hidden" placeholder="お名前（漢字・ふりがな）やナンバーのひらがなで絞り込み" autocomplete="off" style="margin-top:10px">
     <div class="list" id="vlist"><div class="muted">ナンバーを入れると、お客様の車の候補が出ます</div></div>
     <details class="slips hidden" id="slipBox">
       <summary>伝票作成済みの車から選ぶ（今日の入庫）</summary>
@@ -199,7 +199,7 @@
   </section>
 
   <div class="msg" id="msg"></div>
-  <p class="muted" style="text-align:center;font-size:11px;margin-top:18px">版 12/26-2</p>
+  <p class="muted" style="text-align:center;font-size:11px;margin-top:18px">版 12/26-3</p>
 </div>
 
 <div class="doneview" id="doneview">
@@ -426,10 +426,11 @@
       return;
     }
     // ひらがな1文字ならナンバーのひらがなと一致、それ以外はお名前・ナンバーに含まれるかで絞る
-    var q = f.value.replace(/[\s　]/g, '').replace(/[ァ-ヶ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0x60); });
+    // 半角カナ・カタカナもひらがなにそろえる。お名前は漢字でも、かな（ふりがな）でも探せる
+    var q = f.value.normalize('NFKC').replace(/[\s　]/g, '').replace(/[ァ-ヶ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0x60); });
     var list = !q ? all : all.filter(function (v) {
-      if (/^[ぁ-ゖ]$/.test(q)) return plateKana(v.plate) === q;
-      return (v.customer.replace(/[\s　]/g, '') + v.plate.replace(/\s/g, '')).indexOf(q) >= 0;
+      if (/^[ぁ-ゖ]$/.test(q)) return plateKana(v.plate) === q || (v.kana || '').indexOf(q) === 0; // ひらがな1文字：ナンバーのひらがなか、姓の読みの頭
+      return (v.customer.replace(/[\s　]/g, '') + (v.kana || '') + v.plate.replace(/\s/g, '')).indexOf(q) >= 0;
     });
     // 絞り込みをしていなければ、今いる拠点の車だけ先に出す（ほかの拠点はボタンで）
     var here = list.filter(function (v) { return v.store === state.store; });
